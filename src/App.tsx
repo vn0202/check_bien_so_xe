@@ -477,8 +477,8 @@ export function App() {
 
       {/* Main Content */}
       <main className="mx-auto grid max-w-6xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
-        {/* Left column: Sheet Manager */}
-        <div className="lg:col-span-5">
+        {/* Left column: Sheet Manager + Quick Search */}
+        <div className="space-y-4 lg:col-span-5">
           <SheetManager
             sources={sources}
             selection={selection}
@@ -487,6 +487,42 @@ export function App() {
             onToggleSheet={handleToggleSheet}
             onChangePlateColumn={handleChangePlateColumn}
           />
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <label
+              htmlFor="sheet-quick-search"
+              className="mb-2 block text-xs font-semibold text-slate-700"
+            >
+              Tìm kiếm nhanh trong các sheet đã chọn
+            </label>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                runCheck(plateInput, 'manual');
+              }}
+              className="flex gap-2"
+            >
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  id="sheet-quick-search"
+                  type="search"
+                  value={plateInput}
+                  onChange={(e) => setPlateInput(e.target.value.toUpperCase())}
+                  placeholder="Nhập biển số cần tìm (VD: 36A-66660)"
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 py-2 pl-9 pr-3 font-mono text-sm font-semibold uppercase tracking-wider text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={!plateInput.trim() || selectedTargets.length === 0}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:opacity-40"
+              >
+                <Search className="h-4 w-4" />
+                Tìm
+              </button>
+            </form>
+          </div>
         </div>
 
         {/* Right column: Check by Camera / Voice / Text */}
