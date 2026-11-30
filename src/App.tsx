@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
@@ -55,9 +55,42 @@ interface SpeechRecognitionLike {
   onend: (() => void) | null;
 }
 
+const STORAGE_SOURCES_KEY = 'check_bien_so_sources_v1';
+const STORAGE_SELECTION_KEY = 'check_bien_so_selection_v1';
+
+function loadStoredJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
 export function App() {
-  const [sources, setSources] = useState<SheetSource[]>([]);
-  const [selection, setSelection] = useState<SheetSelectionState>({});
+  const [sources, setSources] = useState<SheetSource[]>(() =>
+    loadStoredJson<SheetSource[]>(STORAGE_SOURCES_KEY, [])
+  );
+  const [selection, setSelection] = useState<SheetSelectionState>(() =>
+    loadStoredJson<SheetSelectionState>(STORAGE_SELECTION_KEY, {})
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_SOURCES_KEY, JSON.stringify(sources));
+    } catch {
+      // Ignore localStorage quota errors for very large workbooks
+    }
+  }, [sources]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_SELECTION_KEY, JSON.stringify(selection));
+    } catch {
+      // Ignore localStorage errors
+    }
+  }, [selection]);
 
   const [plateInput, setPlateInput] = useState('');
   const [checkResult, setCheckResult] = useState<PlateCheckResult | null>(null);
@@ -101,6 +134,9 @@ export function App() {
     return targets;
   }, [sources, selection]);
 
+  const selectedTargetsRef = useRef<SelectedSheetTarget[]>([]);
+  selectedTargetsRef.current = selectedTargets;
+
   const totalSelectedRows = useMemo(
     () => selectedTargets.reduce((sum, t) => sum + t.rows.length, 0),
     [selectedTargets]
@@ -122,8 +158,9 @@ export function App() {
 
   const runCheck = (rawPlate: string, mode: 'camera' | 'voice' | 'manual') => {
     const trimmed = rawPlate.trim();
-    if (!trimmed) return;
-    const result = checkPlateInSheets(trimmed, selectedTargets);
+    const targets = selectedTargetsRef.current;
+    if (!trimmed || targets.length === 0) return;
+    const result = checkPlateInSheets(trimmed, targets);
     setCheckResult(result);
     speakFeedback(result);
 
@@ -159,6 +196,15 @@ export function App() {
 
   const handleRemoveSource = (sourceId: string) => {
     setSources((prev) => prev.filter((s) => s.sourceId !== sourceId));
+    setSelection((prev) => {
+      const next: SheetSelectionState = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith(`${sourceId}::`)) {
+          next[k] = v;
+        }
+      }
+      return next;
+    });
   };
 
   const handleToggleSheet = (key: string) => {
@@ -192,10 +238,12 @@ export function App() {
       const res = await recognizePlateFromImage(dataUrl, setOcrProgress);
       setOcrRawText(res.rawText);
       setOcrCandidates(res.candidates);
-      if (res.bestPlate) {
-        setPlateInput(res.bestPlate);
-        if (selectedTargets.length > 0) {
-          runCheck(res.bestPlate, 'camera');
+      const fallbackRaw = res.rawText.replace(/[^A-Za-z0-9-]/g, '').toUpperCase();
+      const valueToShow = res.bestPlate || fallbackRaw;
+      if (valueToShow) {
+        setPlateInput(valueToShow);
+        if (selectedTargetsRef.current.length > 0) {
+          runCheck(valueToShow, 'camera');
         }
       }
     } catch (err) {
@@ -246,6 +294,9 @@ export function App() {
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
 
+    let latestValue = '';
+    let checkedFinal = false;
+
     recognition.onresult = (event) => {
       let combined = '';
       let isFinal = false;
@@ -257,10 +308,13 @@ export function App() {
       setVoiceTranscript(trimmed);
 
       const parsed = parseVoiceToPlate(trimmed);
-      if (parsed) {
-        setPlateInput(parsed);
-        if (isFinal && selectedTargets.length > 0) {
-          runCheck(parsed, 'voice');
+      const valueToShow = parsed || trimmed.toUpperCase();
+      if (valueToShow) {
+        latestValue = valueToShow;
+        setPlateInput(valueToShow);
+        if (isFinal && !checkedFinal && selectedTargetsRef.current.length > 0) {
+          checkedFinal = true;
+          runCheck(valueToShow, 'voice');
         }
       }
     };
@@ -272,6 +326,10 @@ export function App() {
 
     recognition.onend = () => {
       setListening(false);
+      if (latestValue && !checkedFinal && selectedTargetsRef.current.length > 0) {
+        checkedFinal = true;
+        runCheck(latestValue, 'voice');
+      }
     };
 
     recognitionRef.current = recognition;
