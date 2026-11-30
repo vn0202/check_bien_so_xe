@@ -135,28 +135,30 @@ export async function fetchGoogleSheetClient(rawUrl: string): Promise<SheetSourc
     );
   }
 
-  // Try local backend API first if running in full-stack mode
-  try {
-    const apiRes = await fetch('/api/sheets/google', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url }),
-    });
-    const contentType = apiRes.headers.get('content-type') || '';
-    if (contentType.includes('application/json')) {
-      const data = await apiRes.json();
-      if (!apiRes.ok) {
-        throw new Error(data.error || 'Không thể tải Google Sheet.');
+  // Try local backend API only when running on localhost
+  const isLocalhost =
+    typeof window !== 'undefined' &&
+    ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+  if (isLocalhost) {
+    try {
+      const apiRes = await fetch('/api/sheets/google', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      });
+      const contentType = apiRes.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const data = await apiRes.json();
+        if (!apiRes.ok) {
+          throw new Error(data.error || 'Không thể tải Google Sheet.');
+        }
+        return data as SheetSource;
       }
-      return data as SheetSource;
-    }
-  } catch (err) {
-    // If backend explicitly returned a JSON error, rethrow it
-    if (err instanceof Error && err.message !== 'Failed to fetch') {
-      // Only ignore network/404 fallback errors, rethrow validation/permission errors
+    } catch (err) {
       if (
-        err.message.includes('Google Sheet') ||
-        err.message.includes('chia sẻ')
+        err instanceof Error &&
+        (err.message.includes('Google Sheet') || err.message.includes('chia sẻ'))
       ) {
         throw err;
       }
