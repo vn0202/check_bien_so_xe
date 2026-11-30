@@ -13,6 +13,8 @@ import {
   XCircle,
   Car,
   AlertTriangle,
+  Key,
+  Sparkles,
 } from 'lucide-react';
 import { SheetManager, type SheetSelectionState } from './components/SheetManager';
 import { CameraModal } from './components/CameraModal';
@@ -24,6 +26,10 @@ import {
   type SheetSource,
 } from './utils/plateUtils';
 import { recognizePlateFromImage } from './utils/ocrHelper';
+import {
+  pickSupportedAudioMimeType,
+  recognizePlateWithGemini,
+} from './utils/geminiVoice';
 
 interface HistoryItem {
   id: string;
@@ -57,6 +63,7 @@ interface SpeechRecognitionLike {
 
 const STORAGE_SOURCES_KEY = 'check_bien_so_sources_v1';
 const STORAGE_SELECTION_KEY = 'check_bien_so_selection_v1';
+const STORAGE_GEMINI_KEY = 'check_bien_so_gemini_key_v1';
 
 function loadStoredJson<T>(key: string, fallback: T): T {
   try {
@@ -107,9 +114,34 @@ export function App() {
 
   // Voice state
   const [listening, setListening] = useState(false);
+  const [voiceProcessing, setVoiceProcessing] = useState(false);
   const [voiceTranscript, setVoiceTranscript] = useState('');
   const [voiceError, setVoiceError] = useState('');
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+
+  // Gemini Voice API key (stored locally in browser localStorage)
+  const [geminiApiKey, setGeminiApiKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STORAGE_GEMINI_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [showGeminiConfig, setShowGeminiConfig] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (geminiApiKey.trim()) {
+        localStorage.setItem(STORAGE_GEMINI_KEY, geminiApiKey.trim());
+      } else {
+        localStorage.removeItem(STORAGE_GEMINI_KEY);
+      }
+    } catch {
+      // Ignore localStorage errors
+    }
+  }, [geminiApiKey]);
 
   // Audio feedback toggle
   const [ttsEnabled, setTtsEnabled] = useState(true);
@@ -267,7 +299,80 @@ export function App() {
     e.target.value = '';
   };
 
+  const startGeminiRecording = async () => {
+    if (listening && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setListening(false);
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setVoiceError('Trình duyệt không hỗ trợ ghi âm micro.');
+      return;
+    }
+
+    setVoiceError('');
+    setVoiceTranscript('');
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = pickSupportedAudioMimeType();
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      audioChunksRef.current = [];
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, {
+          type: recorder.mimeType || 'audio/webm',
+        });
+        audioChunksRef.current = [];
+
+        if (blob.size === 0) return;
+
+        setVoiceProcessing(true);
+        try {
+          const result = await recognizePlateWithGemini(blob, geminiApiKey);
+          const valueToShow = result.plate || result.rawText.toUpperCase();
+          setVoiceTranscript(result.rawText || '(không nghe rõ)');
+          if (valueToShow) {
+            setPlateInput(valueToShow);
+            if (selectedTargetsRef.current.length > 0) {
+              runCheck(valueToShow, 'voice');
+            }
+          }
+        } catch (err) {
+          setVoiceError(
+            err instanceof Error ? err.message : 'Lỗi khi gọi Gemini nhận diện giọng nói.'
+          );
+        } finally {
+          setVoiceProcessing(false);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      setListening(true);
+      recorder.start();
+    } catch {
+      setVoiceError('Không thể truy cập micro. Hãy cấp quyền micro cho trình duyệt.');
+      setListening(false);
+    }
+  };
+
   const toggleVoiceRecognition = () => {
+    if (geminiApiKey.trim()) {
+      void startGeminiRecording();
+      return;
+    }
+
     if (listening && recognitionRef.current) {
       recognitionRef.current.stop();
       setListening(false);
@@ -411,14 +516,29 @@ export function App() {
               <button
                 type="button"
                 onClick={toggleVoiceRecognition}
-                className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition ${
+                disabled={voiceProcessing}
+                className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition disabled:opacity-60 ${
                   listening
                     ? 'animate-pulse bg-rose-600 text-white hover:bg-rose-700'
                     : 'bg-emerald-600 text-white hover:bg-emerald-700'
                 }`}
               >
-                {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                {listening ? 'Đang nghe...' : 'Đọc Voice'}
+                {voiceProcessing ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : listening ? (
+                  <MicOff className="h-4 w-4" />
+                ) : (
+                  <Mic className="h-4 w-4" />
+                )}
+                {voiceProcessing
+                  ? 'Đang nhận diện...'
+                  : listening
+                  ? geminiApiKey.trim()
+                    ? 'Bấm để dừng'
+                    : 'Đang nghe...'
+                  : geminiApiKey.trim()
+                  ? 'Voice (Gemini)'
+                  : 'Đọc Voice'}
               </button>
 
               <button
@@ -447,6 +567,57 @@ export function App() {
                 Chọn ảnh
               </button>
             </div>
+
+            {/* Gemini Voice API Key toggle & input */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-1.5 text-slate-600">
+                <Sparkles
+                  className={`h-3.5 w-3.5 ${
+                    geminiApiKey.trim() ? 'text-emerald-600' : 'text-slate-400'
+                  }`}
+                />
+                <span>
+                  Chế độ Voice:{' '}
+                  <strong className="text-slate-800">
+                    {geminiApiKey.trim() ? 'Gemini AI (Nhạy cao)' : 'Trình duyệt (Mặc định)'}
+                  </strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGeminiConfig((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
+              >
+                <Key className="h-3.5 w-3.5" />
+                {showGeminiConfig ? 'Ẩn Gemini Key' : 'Cài đặt Gemini Key'}
+              </button>
+            </div>
+
+            {showGeminiConfig && (
+              <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-2">
+                <label className="block font-medium text-slate-700">
+                  Gemini API Key (lưu cục bộ trên trình duyệt của bạn, không gửi đi nơi khác)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    value={geminiApiKey}
+                    onChange={(e) => setGeminiApiKey(e.target.value)}
+                    placeholder="AIzaSy..."
+                    className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
+                  />
+                  {geminiApiKey && (
+                    <button
+                      type="button"
+                      onClick={() => setGeminiApiKey('')}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-600 hover:bg-slate-100"
+                    >
+                      Xóa key
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Voice transcript preview */}
             {(voiceTranscript || voiceError) && (
