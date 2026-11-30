@@ -20,6 +20,7 @@ import { SheetManager, type SheetSelectionState } from './components/SheetManage
 import { CameraModal } from './components/CameraModal';
 import {
   checkPlateInSheets,
+  normalizePlate,
   parseVoiceToPlate,
   type PlateCheckResult,
   type SelectedSheetTarget,
@@ -173,6 +174,55 @@ export function App() {
     () => selectedTargets.reduce((sum, t) => sum + t.rows.length, 0),
     [selectedTargets]
   );
+
+  const quickSearchSuggestions = useMemo(() => {
+    const query = normalizePlate(plateInput);
+    if (!query || selectedTargets.length === 0) return [];
+
+    const prefixMatches: {
+      plateValue: string;
+      sheetName: string;
+      rowIndex: number;
+      extra: string;
+    }[] = [];
+    const containsMatches: typeof prefixMatches = [];
+    const limit = 15;
+
+    for (const target of selectedTargets) {
+      for (let i = 0; i < target.rows.length; i++) {
+        const row = target.rows[i];
+        const rawVal = String(row[target.plateColumn] ?? '').trim();
+        if (!rawVal) continue;
+        const normVal = normalizePlate(rawVal);
+        if (!normVal || !normVal.includes(query)) continue;
+
+        const extraParts: string[] = [];
+        for (const [k, v] of Object.entries(row)) {
+          if (k !== target.plateColumn && v && extraParts.length < 2) {
+            extraParts.push(v);
+          }
+        }
+
+        const item = {
+          plateValue: rawVal,
+          sheetName: target.sheetName,
+          rowIndex: i + 2,
+          extra: extraParts.join(' • '),
+        };
+
+        if (normVal.startsWith(query)) {
+          prefixMatches.push(item);
+        } else {
+          containsMatches.push(item);
+        }
+
+        if (prefixMatches.length >= limit) break;
+      }
+      if (prefixMatches.length >= limit) break;
+    }
+
+    return [...prefixMatches, ...containsMatches].slice(0, limit);
+  }, [plateInput, selectedTargets]);
 
   const speakFeedback = (result: PlateCheckResult) => {
     if (!ttsEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
@@ -522,6 +572,43 @@ export function App() {
                 Tìm
               </button>
             </form>
+
+            {plateInput.trim() && selectedTargets.length > 0 && (
+              <div className="mt-2.5">
+                {quickSearchSuggestions.length > 0 ? (
+                  <ul className="max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/70">
+                    {quickSearchSuggestions.map((item, idx) => (
+                      <li key={`${item.sheetName}-${item.rowIndex}-${idx}`}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPlateInput(item.plateValue);
+                            runCheck(item.plateValue, 'manual');
+                          }}
+                          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition hover:bg-blue-50"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-mono text-sm font-bold text-slate-900">
+                              {item.plateValue}
+                            </span>
+                            {item.extra && (
+                              <p className="truncate text-xs text-slate-500">{item.extra}</p>
+                            )}
+                          </div>
+                          <span className="shrink-0 rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-slate-500 ring-1 ring-slate-200">
+                            {item.sheetName} • D{item.rowIndex}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                    Không có biển số gợi ý khớp với "{plateInput.trim()}".
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
