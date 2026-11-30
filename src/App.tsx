@@ -348,8 +348,21 @@ export function App() {
               </div>
             )}
 
-            {/* Action Buttons: Camera, Upload Image, Voice */}
+            {/* Action Buttons: Voice, Camera, Upload Image */}
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <button
+                type="button"
+                onClick={toggleVoiceRecognition}
+                className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition ${
+                  listening
+                    ? 'animate-pulse bg-rose-600 text-white hover:bg-rose-700'
+                    : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                }`}
+              >
+                {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                {listening ? 'Đang nghe...' : 'Đọc Voice'}
+              </button>
+
               <button
                 type="button"
                 onClick={() => setCameraOpen(true)}
@@ -374,19 +387,6 @@ export function App() {
               >
                 <ImageIcon className="h-4 w-4" />
                 Chọn ảnh
-              </button>
-
-              <button
-                type="button"
-                onClick={toggleVoiceRecognition}
-                className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition ${
-                  listening
-                    ? 'animate-pulse bg-rose-600 text-white hover:bg-rose-700'
-                    : 'bg-emerald-600 text-white hover:bg-emerald-700'
-                }`}
-              >
-                {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                {listening ? 'Đang nghe...' : 'Đọc Voice'}
               </button>
             </div>
 
