@@ -11,6 +11,10 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import type { SheetSource } from '../utils/plateUtils';
+import {
+  fetchGoogleSheetClient,
+  parseExcelFileClient,
+} from '../utils/clientSheetParser';
 
 export interface SheetSelectionState {
   // key: `${sourceId}::${sheetName}`
@@ -49,20 +53,15 @@ export const SheetManager: React.FC<SheetManagerProps> = ({
     setLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/sheets/google', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: googleUrl.trim() }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Không thể tải Google Sheet.');
-        return;
-      }
-      onAddSource(data as SheetSource);
+      const data = await fetchGoogleSheetClient(googleUrl.trim());
+      onAddSource(data);
       setGoogleUrl('');
-    } catch {
-      setError('Lỗi kết nối tới server khi tải Google Sheet.');
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể tải Google Sheet. Vui lòng kiểm tra lại link hoặc quyền chia sẻ.'
+      );
     } finally {
       setLoading(false);
     }
@@ -75,21 +74,10 @@ export const SheetManager: React.FC<SheetManagerProps> = ({
     setLoading(true);
     setError('');
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-
-      const res = await fetch('/api/sheets/upload', {
-        method: 'POST',
-        body: formData,
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Không thể đọc file Excel.');
-        return;
-      }
-      onAddSource(data as SheetSource);
+      const data = await parseExcelFileClient(file);
+      onAddSource(data);
     } catch {
-      setError('Lỗi kết nối tới server khi tải file lên.');
+      setError('Không thể đọc file Excel. Vui lòng kiểm tra định dạng file.');
     } finally {
       setLoading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
